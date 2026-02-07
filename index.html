@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard คะแนนเลือกตั้ง ส.ส. ลพบุรี เขต 3</title>
+  <style>
+    :root{
+      --blue:#1e5cff;
+      --dark-blue:#0b2d6b;
+      --light:#ffffff;
+      --bg:#f4f7ff;
+    }
+    *{box-sizing:border-box;font-family:system-ui, -apple-system, Segoe UI, Roboto, sans-serif;}
+    body{margin:0;background:var(--bg);color:#0f172a}
+    header{padding:16px 20px;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+    h1{margin:0;font-size:22px}
+    .wrap{max-width:1100px;margin:20px auto;padding:0 12px}
+    .card{background:#fff;border-radius:14px;padding:16px;box-shadow:0 6px 18px rgba(0,0,0,.08);margin-bottom:12px}
+    .rank-1{background:linear-gradient(135deg, var(--dark-blue), #123a8a);color:#fff}
+    .row{display:grid;grid-template-columns:64px 1fr 120px;gap:12px;align-items:center}
+    .big{grid-template-columns:96px 1fr 160px}
+    .avatar{width:64px;height:64px;border-radius:12px;object-fit:cover;background:#e5e7eb}
+    .big .avatar{width:96px;height:96px;border-radius:16px}
+    .name{font-weight:700}
+    .meta{font-size:13px;opacity:.9}
+    .score{font-weight:800;font-size:22px;text-align:right}
+    .big .score{font-size:36px}
+    .bar{height:8px;border-radius:999px;background:#dbe5ff;overflow:hidden;margin-top:8px}
+    .bar > span{display:block;height:100%;background:var(--blue);width:0%}
+    .rank-badge{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:#eef2ff;color:#1e40af;font-weight:700;font-size:12px}
+    .rank-1 .rank-badge{background:rgba(255,255,255,.15);color:#fff}
+    footer{opacity:.7;text-align:center;padding:12px 0 28px}
+    .error{background:#fee2e2;color:#991b1b;padding:10px 12px;border-radius:10px;margin:10px 0}
+    .hint{background:#eef2ff;color:#1e40af;padding:10px 12px;border-radius:10px;margin:10px 0}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ผลคะแนนเลือกตั้ง ส.ส. ลพบุรี เขต 3 (Real-time)</h1>
+  </header>
+
+  <div class="wrap">
+    <div id="alerts"></div>
+    <div id="app"></div>
+  </div>
+  <footer>อัปเดตทุก 10 วินาที · แหล่งข้อมูล: Google Sheet</footer>
+
+<script>
+  // === CONFIG ===
+  const SHEET_ID = '1_RKWR-pJW05C-F-vNZBbGY4w7-Iq0yzM4VtLmG50rjA';
+  const SHEET_GID = '0'; // เปลี่ยนถ้าไม่ใช่ชีทแรก
+  const REFRESH_MS = 10000;
+
+  // ใช้ Google Visualization API (รองรับ CORS) แทน export CSV ที่มักโดนบล็อก
+  function sheetGVizURL(){
+    return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&gid=${SHEET_GID}`;
+  }
+
+  // ข้อมูลผู้สมัครจาก vote62 (กำหนดไว้ล่วงหน้าเพราะ CORS ฝั่ง client)
+  const candidates = [
+    { number: 1, name: 'นางสาวกัญญาภัค กอกัน', party: 'ปวงชนไทย', img: 'https://adreno205.github.io/kanvote/1.jpg' },
+    { number: 2, name: 'นายพหล วรปัญญา', party: 'เพื่อไทย', img: 'https://adreno205.github.io/kanvote/2.jpg' },
+    { number: 3, name: 'พันเอก สุชาติ คัดสูงเนิน', party: 'กล้าธรรม', img: 'https://adreno205.github.io/kanvote/3.jpg' },
+    { number: 4, name: 'นายพรอนันต์ ไชยชาติ', party: 'ประชาธิปัตย์', img: 'https://adreno205.github.io/kanvote/4.jpg' },
+    { number: 5, name: 'นายสุชาย ลายน้ำเงิน', party: 'พลังประชารัฐ', img: 'https://adreno205.github.io/kanvote/5.jpg' },
+    { number: 6, name: 'นางสาวกาญจนาพร จีระพันธุวาณิช', party: 'ภูมิใจไทย', img: 'https://adreno205.github.io/kanvote/6.jpg' },
+    { number: 7, name: 'นายชัยอนันต์ มานะกูล', party: 'รวมไทยสร้างชาติ', img: 'https://adreno205.github.io/kanvote/7.jpg' },
+    { number: 8, name: 'นายประดิษฐ์ บวรกิติอนันต์', party: 'ประชาชน', img: 'https://adreno205.github.io/kanvote/8.jpg' },
+    { number: 9, name: 'นายเอนก สนามทอง', party: 'เศรษฐกิจ', img: 'https://adreno205.github.io/kanvote/9.jpg' },
+  ];
+
+  function showAlert(html, type='error'){
+    const box = document.getElementById('alerts');
+    box.innerHTML = `<div class="${type}">${html}</div>`;
+  }
+
+  // ดึงข้อมูลผ่าน gviz และ parse JSON (รูปแบบมี prefix จึงต้องตัดก่อน JSON.parse)
+  async function fetchScores(){
+    const res = await fetch(sheetGVizURL(), { cache: 'no-store', mode: 'cors' });
+    if(!res.ok) throw new Error('Network error: ' + res.status);
+    const text = await res.text();
+    const jsonText = text.substring(text.indexOf('{'), text.lastIndexOf('}')+1);
+    const data = JSON.parse(jsonText);
+
+    // แถวข้อมูลเริ่มจากแถว 2, Column G = index 6
+    const rows = (data.table.rows || []).map(r => r.c);
+    const scores = rows.map(cells => Number(cells?.[6]?.v || 0) || 0);
+    return scores;
+  }
+
+  function render(list){
+    const max = Math.max(...list.map(x=>x.score), 1);
+    const app = document.getElementById('app');
+    app.innerHTML = '';
+
+    list.forEach((c, i) => {
+      const isFirst = i === 0;
+      const card = document.createElement('div');
+      card.className = `card ${isFirst ? 'rank-1' : ''}`;
+
+      const row = document.createElement('div');
+      row.className = `row ${isFirst ? 'big' : ''}`;
+
+      row.innerHTML = `
+        <img class="avatar" src="${c.img}" onerror="this.src='https://placehold.co/200x200?text=No+Image'" />
+        <div>
+          <div class="name">${c.name}</div>
+          <div class="meta">เบอร์ ${c.number} · พรรค${c.party}</div>
+          <div class="rank-badge">อันดับ ${i+1}</div>
+          <div class="bar"><span style="width:${(c.score/max*100).toFixed(1)}%"></span></div>
+        </div>
+        <div class="score">${c.score.toLocaleString()}</div>
+      `;
+
+      card.appendChild(row);
+      app.appendChild(card);
+    });
+  }
+
+  async function update(){
+    try{
+      const scores = await fetchScores();
+      const merged = candidates.map((c, i) => ({ ...c, score: scores[i] || 0 }));
+      merged.sort((a,b)=> b.score - a.score);
+      render(merged);
+      document.getElementById('alerts').innerHTML = '';
+    }catch(e){
+      console.error(e);
+      showAlert('ดึงข้อมูลไม่สำเร็จ (TypeError: Failed to fetch) — มักเกิดจาก CORS/สิทธิ์การเข้าถึงชีทหรือเน็ตเวิร์ก. กรุณาตรวจว่า Google Sheet เปิดเป็น Public (Anyone with the link: Viewer) แล้ว และลองเปิดผ่านโฮสต์ติ้ง/เซิร์ฟเวอร์ (ไม่แนะนำ file://).', 'error');
+      showAlert('ทิปส์แก้ไข: 1) เปิดไฟล์ผ่าน http(s) (เช่น GitHub Pages) 2) ตรวจว่า SHEET_ID / gid ถูกต้อง 3) หากยังไม่ได้ ให้ใช้ proxy ฝั่งเซิร์ฟเวอร์ หรือ Google Apps Script เป็นตัวกลาง.', 'hint');
+    }
+  }
+
+  // ---- Simple tests (เพิ่ม test cases เพื่อกันพังเวลาแก้โค้ด) ----
+  function runTests(){
+    const mock = [100, 50, 200];
+    const merged = [
+      {number:1, name:'A', party:'X', img:'', score: mock[0]},
+      {number:2, name:'B', party:'Y', img:'', score: mock[1]},
+      {number:3, name:'C', party:'Z', img:'', score: mock[2]},
+    ].sort((a,b)=>b.score-a.score);
+    console.assert(merged[0].score === 200, 'Test#1: Sorting desc should put max first');
+    console.assert(merged[2].score === 50, 'Test#2: Sorting desc should put min last');
+    console.assert(typeof sheetGVizURL() === 'string' && sheetGVizURL().includes(SHEET_ID), 'Test#3: URL should include SHEET_ID');
+  }
+
+  runTests();
+  update();
+  setInterval(update, REFRESH_MS);
+</script>
+</body>
+</html>
